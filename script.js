@@ -62,6 +62,11 @@ async function initCamera() {
             throw new Error('Your browser does not support camera access');
         }
 
+        if (videoStream) {
+            videoStream.getTracks().forEach(track => track.stop());
+            videoStream = null;
+        }
+
         // Request camera access
         videoStream = await navigator.mediaDevices.getUserMedia({
             video: {
@@ -90,6 +95,10 @@ function capturePhoto() {
         const video = videoElement;
         const canvas = canvasElement;
         
+        if (!video.videoWidth || !video.videoHeight) {
+            throw new Error('Camera is not ready yet. Please wait a moment and try again.');
+        }
+
         // Set canvas dimensions to match video
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
@@ -101,12 +110,9 @@ function capturePhoto() {
         // Convert to base64 image data
         capturedImageData = canvas.toDataURL('image/jpeg', 0.9);
         
-        // Stop video stream
-        if (videoStream) {
-            videoStream.getTracks().forEach(track => track.stop());
-            videoStream = null;
-        }
-        
+        // Keep the stream alive so Retake can reuse it without
+        // asking for camera permission again.
+
         // Show preview
         previewImage.src = capturedImageData;
         previewContainer.classList.remove('hidden');
@@ -122,12 +128,8 @@ function capturePhoto() {
 
 // Retake photo
 function retakePhoto() {
-    // Stop any existing stream
-    if (videoStream) {
-        videoStream.getTracks().forEach(track => track.stop());
-        videoStream = null;
-    }
-    
+    const streamAlive = videoStream && videoStream.getTracks().some(t => t.readyState === 'live');
+
     // Reset UI
     previewContainer.classList.add('hidden');
     editorSection.classList.add('hidden');
@@ -137,9 +139,14 @@ function retakePhoto() {
     retakeBtn.classList.add('hidden');
     capturedImageData = null;
     hideError();
-    
-    // Reinitialize camera
-    initCamera();
+
+    if (streamAlive) {
+        // Reuse the existing stream: no new permission prompt.
+        startCameraBtn.classList.add('hidden');
+        captureBtn.classList.remove('hidden');
+    } else {
+        initCamera();
+    }
 }
 
 // Process image with OCR
@@ -214,6 +221,9 @@ async function processImage() {
         }
 
         // Display text in editor
+        if (!quillEditor) {
+            throw new Error('Text editor is not available. Please refresh the page and try again.');
+        }
         quillEditor.root.innerHTML = '';
         quillEditor.setText(extractedText);
         editorSection.classList.remove('hidden');
@@ -232,6 +242,10 @@ async function processImage() {
 
 // Initialize Quill rich text editor
 function initEditor() {
+    if (typeof Quill === 'undefined') {
+        showError('Text editor failed to load. Please check your connection and refresh the page.');
+        return;
+    }
     quillEditor = new Quill('#editor', {
         theme: 'snow',
         modules: {
@@ -251,6 +265,10 @@ function initEditor() {
 // Export to PDF
 function exportToPDF() {
     try {
+        if (!quillEditor) {
+            showError('Text editor is not available. Please refresh the page and try again.');
+            return;
+        }
         // Get text content from editor (convert HTML to plain text)
         const editorContent = quillEditor.root.innerHTML;
         const tempDiv = document.createElement('div');
@@ -263,6 +281,9 @@ function exportToPDF() {
         }
 
         // Create PDF using jsPDF
+        if (!window.jspdf || !window.jspdf.jsPDF) {
+            throw new Error('PDF library failed to load. Please check your connection and refresh the page.');
+        }
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF({
             orientation: 'portrait',
